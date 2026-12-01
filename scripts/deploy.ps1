@@ -53,10 +53,13 @@ Write-Host ">> пароли пользователей сохранены в cre
 }
 
 # 5. Конфигурации мониторинга
-& $kc -n monitoring create configmap prometheus-config --from-file=monitoring/prometheus.yml `
-  --dry-run=client -o yaml | & $kc apply -f -
-& $kc -n monitoring create configmap grafana-dashboards --from-file=monitoring/dashboard.json `
-  --dry-run=client -o yaml | & $kc apply -f -
+#    Без конвейера «| kubectl apply»: PowerShell 5.1 перекодирует текст в конвейере и портит кириллицу
+#    в названиях панелей дашборда, поэтому ConfigMap пересоздаётся напрямую.
+foreach ($cm in @(@{n = "prometheus-config"; f = "monitoring/prometheus.yml"},
+                  @{n = "grafana-dashboards"; f = "monitoring/dashboard.json"})) {
+  & $kc -n monitoring delete configmap $cm.n --ignore-not-found | Out-Null
+  & $kc -n monitoring create configmap $cm.n "--from-file=$($cm.f)"
+}
 
 # 6. Приложение, паттерн, мониторинг
 & $kc apply -f k8s/30-hpc-guard.yaml
