@@ -1,0 +1,105 @@
+{
+    "params": {
+        "base": "http://localhost:8080",
+        "security": "http://localhost:8001",
+        "prometheus": "http://localhost:9090",
+        "train_seconds": 30.0,
+        "repeats": 3,
+        "poll": 5
+    },
+    "baseline": {
+        "durations": [
+            31.0677969455719,
+            30.053623914718628,
+            30.05032444000244
+        ],
+        "mean": 30.390581766764324
+    },
+    "scenario1": {
+        "detected": true,
+        "rule": "R1_OWNERSHIP",
+        "mttd_s": 4.247504472732544,
+        "mttr_s": 0.16122984886169434,
+        "action": "KILL+NOTIFY",
+        "reasons": [
+            "задание f14f6d105eb7 не активно на узле"
+        ]
+    },
+    "scenario2": {
+        "detected": true,
+        "rule": "R2_BEHAVIOR",
+        "mttd_s": 33.66990065574646,
+        "mttr_s": 0.2190103530883789,
+        "action": "KILL+CANCEL+LOCK+NOTIFY",
+        "reasons": [
+            "I2_egress",
+            "I3_usage_without_io"
+        ]
+    },
+    "stolen_cpu_seconds": 0.22000000000000003,
+    "false_positives": 0.0,
+    "incidents_total": 3.0,
+    "actions": {
+        "kill_ok": 4.0,
+        "cancel_ok": 1.0,
+        "lock_ok": 1.0
+    },
+    "parasitic_cpu_series": [
+        [
+            1792227716.283,
+            0.0
+        ],
+        [
+            1792227721.283,
+            0.0
+        ],
+        [
+            1792227726.283,
+            0.0
+        ],
+        [
+            1792227731.283,
+            0.0
+        ],
+        [
+            1792227736.283,
+            0.0
+        ],
+        [
+            1792227741.283,
+            0.0
+        ],
+        [
+            1792227746.283,
+            0.0
+        ],
+        [
+            1792227751.283,
+            0.0
+        ],
+        [
+            1792227756.283,
+            0.0
+        ],
+        [
+            1792227761.283,
+            0.0
+        ],
+        [
+            1792227766.283,
+            0.0
+        ],
+        [
+            1792227771.283,
+            0.0
+        ],
+        [
+            1792227776.283,
+            0.0
+        ],
+        [
+            1792227781.283,
+            0.0
+        ]
+    ]
+}

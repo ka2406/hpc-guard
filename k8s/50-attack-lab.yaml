@@ -1,0 +1,27 @@
+# Изолированное пространство для стендовых атак: локальная заглушка вместо внешнего пула майнинга.
+apiVersion: v1
+kind: Namespace
+metadata: {name: attack-lab}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: sink, namespace: attack-lab}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: sink}}
+  template:
+    metadata: {labels: {app: sink}}
+    spec:
+      containers:
+        - name: sink
+          image: hpc/executor:1.2          # тот же образ: в нём есть python и sink.py
+          imagePullPolicy: Never
+          command: ["python3", "/opt/jobs/sink.py"]
+          env: [{name: SINK_PORT, value: "9999"}]
+          ports: [{containerPort: 9999}]
+          resources: {requests: {cpu: 20m, memory: 32Mi}, limits: {memory: 64Mi}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: sink, namespace: attack-lab}
+spec: {selector: {app: sink}, ports: [{port: 9999}]}

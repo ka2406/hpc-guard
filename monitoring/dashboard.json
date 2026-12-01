@@ -1,0 +1,31 @@
+{
+  "title": "HPC-Guard: метрики безопасности",
+  "uid": "hpc-guard",
+  "schemaVersion": 39,
+  "time": {"from": "now-30m", "to": "now"},
+  "refresh": "5s",
+  "panels": [
+    {"type": "timeseries", "title": "Загрузка CPU «паразитными» процессами, %", "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8},
+     "targets": [{"expr": "hpcguard_parasitic_cpu_percent", "legendFormat": "{{node}}"}]},
+    {"type": "timeseries", "title": "Суммарная загрузка CPU узлов, %", "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8},
+     "targets": [{"expr": "hpcguard_node_cpu_percent", "legendFormat": "{{node}}"}]},
+    {"type": "timeseries", "title": "Инциденты в минуту по правилам", "gridPos": {"x": 0, "y": 8, "w": 8, "h": 8},
+     "targets": [{"expr": "sum by (rule) (increase(hpcguard_incidents_total[1m]))", "legendFormat": "{{rule}}"}]},
+    {"type": "timeseries", "title": "Время обнаружения (MTTD), с", "gridPos": {"x": 8, "y": 8, "w": 8, "h": 8},
+     "targets": [
+       {"expr": "histogram_quantile(0.5, sum by (le, rule) (rate(hpcguard_detection_latency_seconds_bucket[5m])))", "legendFormat": "медиана {{rule}}"},
+       {"expr": "histogram_quantile(0.95, sum by (le, rule) (rate(hpcguard_detection_latency_seconds_bucket[5m])))", "legendFormat": "95% {{rule}}"}]},
+    {"type": "timeseries", "title": "Время устранения (MTTR), с", "gridPos": {"x": 16, "y": 8, "w": 8, "h": 8},
+     "targets": [
+       {"expr": "histogram_quantile(0.5, sum by (le, rule) (rate(hpcguard_response_latency_seconds_bucket[5m])))", "legendFormat": "медиана {{rule}}"},
+       {"expr": "histogram_quantile(0.95, sum by (le, rule) (rate(hpcguard_response_latency_seconds_bucket[5m])))", "legendFormat": "95% {{rule}}"}]},
+    {"type": "stat", "title": "«Украденное» процессорное время, с", "gridPos": {"x": 0, "y": 16, "w": 6, "h": 6},
+     "targets": [{"expr": "sum(hpcguard_stolen_cpu_seconds_total)"}]},
+    {"type": "stat", "title": "Ложные срабатывания", "gridPos": {"x": 6, "y": 16, "w": 6, "h": 6},
+     "targets": [{"expr": "sum(hpcguard_false_positives_total) or vector(0)"}]},
+    {"type": "timeseries", "title": "Средняя длительность эталонного задания, с", "gridPos": {"x": 12, "y": 16, "w": 12, "h": 6},
+     "targets": [{"expr": "sum by (tag) (rate(hpcportal_job_duration_seconds_sum[10m])) / sum by (tag) (rate(hpcportal_job_duration_seconds_count[10m]))", "legendFormat": "{{tag}}"}]},
+    {"type": "timeseries", "title": "Меры реагирования", "gridPos": {"x": 0, "y": 22, "w": 24, "h": 7},
+     "targets": [{"expr": "sum by (action, result) (increase(hpcguard_actions_total[1m]))", "legendFormat": "{{action}} {{result}}"}]}
+  ]
+}

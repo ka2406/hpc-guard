@@ -1,0 +1,159 @@
+# Защищаемое приложение: сервис запуска задач обучения
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: postgres-portal, namespace: gpu-portal}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: postgres-portal}}
+  template:
+    metadata: {labels: {app: postgres-portal}}
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          env:
+            - {name: POSTGRES_DB, value: portal}
+            - name: POSTGRES_PASSWORD
+              valueFrom: {secretKeyRef: {name: hpc-secrets, key: POSTGRES_PASSWORD}}
+          ports: [{containerPort: 5432}]
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}
+          volumeMounts: [{name: data, mountPath: /var/lib/postgresql/data}]
+      volumes: [{name: data, emptyDir: {}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: postgres-portal, namespace: gpu-portal}
+spec: {selector: {app: postgres-portal}, ports: [{port: 5432}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: auth-service, namespace: gpu-portal}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: auth-service}}
+  template:
+    metadata:
+      labels: {app: auth-service}
+      annotations: {prometheus.io/scrape: "true", prometheus.io/port: "8000"}
+    spec:
+      containers:
+        - name: auth-service
+          image: hpc/auth-service:1.0
+          imagePullPolicy: Never
+          envFrom: [{secretRef: {name: hpc-secrets}}]
+          env:
+            - {name: DATABASE_URL, value: "postgresql://postgres:$(POSTGRES_PASSWORD)@postgres-portal:5432/portal"}
+          ports: [{containerPort: 8000}]
+          readinessProbe: {httpGet: {path: /health, port: 8000}, periodSeconds: 5}
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 192Mi}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: auth-service, namespace: gpu-portal}
+spec: {selector: {app: auth-service}, ports: [{port: 8000}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: job-service, namespace: gpu-portal}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: job-service}}
+  template:
+    metadata:
+      labels: {app: job-service}
+      annotations: {prometheus.io/scrape: "true", prometheus.io/port: "8000"}
+    spec:
+      containers:
+        - name: job-service
+          image: hpc/job-service:1.0
+          imagePullPolicy: Never
+          envFrom: [{secretRef: {name: hpc-secrets}}]
+          env:
+            - {name: DATABASE_URL, value: "postgresql://postgres:$(POSTGRES_PASSWORD)@postgres-portal:5432/portal"}
+            - {name: AUTH_URL, value: "http://auth-service:8000"}
+            - {name: REGISTRY_URL, value: "http://job-registry.hpc-guard.svc.cluster.local:8000"}
+            - {name: EXECUTOR_URL_TEMPLATE, value: "http://{node}.compute-node:8001"}
+            - {name: NODES, value: "compute-node-0,compute-node-1"}
+          ports: [{containerPort: 8000}]
+          readinessProbe: {httpGet: {path: /health, port: 8000}, periodSeconds: 5}
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 192Mi}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: job-service, namespace: gpu-portal}
+spec: {selector: {app: job-service}, ports: [{port: 8000}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: gateway, namespace: gpu-portal}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: gateway}}
+  template:
+    metadata: {labels: {app: gateway}}
+    spec:
+      containers:
+        - name: nginx
+          image: hpc/gateway:1.0
+          imagePullPolicy: Never
+          ports: [{containerPort: 8080}]
+          resources: {requests: {cpu: 20m, memory: 16Mi}, limits: {memory: 64Mi}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: gateway, namespace: gpu-portal}
+spec:
+  type: NodePort
+  selector: {app: gateway}
+  ports: [{port: 8080, nodePort: 30080}]
+---
+# Вычислительные узлы: исполнитель заданий + агент паттерна в общем пространстве процессов
+apiVersion: v1
+kind: Service
+metadata: {name: compute-node, namespace: gpu-portal}
+spec:
+  clusterIP: None
+  selector: {app: compute-node}
+  ports: [{name: executor, port: 8001}, {name: agent, port: 9100}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: compute-node, namespace: gpu-portal}
+spec:
+  serviceName: compute-node
+  replicas: 2
+  selector: {matchLabels: {app: compute-node}}
+  template:
+    metadata:
+      labels: {app: compute-node}
+      annotations: {prometheus.io/scrape: "true", prometheus.io/port: "9100"}
+    spec:
+      shareProcessNamespace: true
+      containers:
+        - name: executor
+          image: hpc/executor:1.2
+          imagePullPolicy: Never
+          env:
+            - {name: PORT, value: "8001"}
+            - name: NODE_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+            - {name: JOB_SERVICE_URL, value: "http://job-service:8000"}
+            - name: SERVICE_TOKEN
+              valueFrom: {secretKeyRef: {name: hpc-secrets, key: SERVICE_TOKEN}}
+          ports: [{containerPort: 8001}]
+          resources: {requests: {cpu: 250m, memory: 128Mi}, limits: {cpu: "1", memory: 512Mi}}
+        - name: node-agent
+          image: hpc/node-agent:1.0
+          imagePullPolicy: Never
+          env:
+            - {name: PORT, value: "9100"}
+            - name: NODE_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+            - {name: SECURITY_URL, value: "http://security-service.hpc-guard.svc.cluster.local:8000"}
+            - {name: POLL_INTERVAL_S, value: "5"}
+            - name: SERVICE_TOKEN
+              valueFrom: {secretKeyRef: {name: hpc-secrets, key: SERVICE_TOKEN}}
+          securityContext:
+            capabilities: {add: [SYS_PTRACE, KILL]}     # чтение /proc/<pid>/environ и сигналы процессам заданий
+          ports: [{containerPort: 9100}]
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {cpu: 250m, memory: 128Mi}}

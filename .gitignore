@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+k8s/10-secrets.yaml
+credentials.local.txt

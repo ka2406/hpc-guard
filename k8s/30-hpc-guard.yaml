@@ -1,0 +1,158 @@
+# Паттерн безопасности HPC-Guard
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: hpc-guard-policy, namespace: hpc-guard}
+data:
+  policy.json: |
+    {
+      "system_whitelist": ["pause", "uvicorn", "sh", "sleep"],
+      "allowed_egress": [],
+      "signatures": ["stratum+tcp://"],
+      "weights": {"I1_name_mismatch": 1.0, "I2_egress": 1.0, "I3_usage_without_io": 1.0,
+                  "I4_signature": 1.0, "I5_outside_tree": 1.0},
+      "threshold": 2.0,
+      "cpu_busy_percent": 80.0,
+      "usage_window_s": 30.0,
+      "io_min_mb": 1.0,
+      "poll_interval_s": 5.0,
+      "grace_period_s": 2.0,
+      "lock_on_r2": true
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: redis, namespace: hpc-guard}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: redis}}
+  template:
+    metadata: {labels: {app: redis}}
+    spec:
+      containers:
+        - name: redis
+          image: redis:7-alpine
+          ports: [{containerPort: 6379}]
+          resources: {requests: {cpu: 20m, memory: 32Mi}, limits: {memory: 128Mi}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: redis, namespace: hpc-guard}
+spec: {selector: {app: redis}, ports: [{port: 6379}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: postgres-guard, namespace: hpc-guard}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: postgres-guard}}
+  template:
+    metadata: {labels: {app: postgres-guard}}
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          env:
+            - {name: POSTGRES_DB, value: guard}
+            - name: POSTGRES_PASSWORD
+              valueFrom: {secretKeyRef: {name: hpc-secrets, key: POSTGRES_PASSWORD}}
+          ports: [{containerPort: 5432}]
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}
+          volumeMounts: [{name: data, mountPath: /var/lib/postgresql/data}]
+      volumes: [{name: data, emptyDir: {}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: postgres-guard, namespace: hpc-guard}
+spec: {selector: {app: postgres-guard}, ports: [{port: 5432}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: job-registry, namespace: hpc-guard}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: job-registry}}
+  template:
+    metadata:
+      labels: {app: job-registry}
+      annotations: {prometheus.io/scrape: "true", prometheus.io/port: "8000"}
+    spec:
+      containers:
+        - name: job-registry
+          image: hpc/job-registry:1.0
+          imagePullPolicy: Never
+          env:
+            - {name: REDIS_URL, value: "redis://redis:6379/0"}
+            - name: SERVICE_TOKEN
+              valueFrom: {secretKeyRef: {name: hpc-secrets, key: SERVICE_TOKEN}}
+          ports: [{containerPort: 8000}]
+          readinessProbe: {httpGet: {path: /health, port: 8000}, periodSeconds: 5}
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 192Mi}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: job-registry, namespace: hpc-guard}
+spec: {selector: {app: job-registry}, ports: [{port: 8000}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: security-service, namespace: hpc-guard}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: security-service}}
+  template:
+    metadata:
+      labels: {app: security-service}
+      annotations: {prometheus.io/scrape: "true", prometheus.io/port: "8000"}
+    spec:
+      containers:
+        - name: security-service
+          image: hpc/security-service:1.0
+          imagePullPolicy: Never
+          envFrom: [{secretRef: {name: hpc-secrets}}]
+          env:
+            - {name: DATABASE_URL, value: "postgresql://postgres:$(POSTGRES_PASSWORD)@postgres-guard:5432/guard"}
+            - {name: REGISTRY_URL, value: "http://job-registry:8000"}
+            - {name: RESPONSE_URL, value: "http://response-service:8000"}
+            - {name: POLICY_FILE, value: /etc/hpc-guard/policy.json}
+          ports: [{containerPort: 8000}]
+          readinessProbe: {httpGet: {path: /health, port: 8000}, periodSeconds: 5}
+          resources: {requests: {cpu: 100m, memory: 96Mi}, limits: {memory: 256Mi}}
+          volumeMounts: [{name: policy, mountPath: /etc/hpc-guard}]
+      volumes: [{name: policy, configMap: {name: hpc-guard-policy}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: security-service, namespace: hpc-guard}
+spec: {selector: {app: security-service}, ports: [{port: 8000}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: response-service, namespace: hpc-guard}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: response-service}}
+  template:
+    metadata:
+      labels: {app: response-service}
+      annotations: {prometheus.io/scrape: "true", prometheus.io/port: "8000"}
+    spec:
+      containers:
+        - name: response-service
+          image: hpc/response-service:1.0
+          imagePullPolicy: Never
+          env:
+            - {name: AGENT_URL_TEMPLATE, value: "http://{node}.compute-node.gpu-portal.svc.cluster.local:9100"}
+            - {name: JOB_SERVICE_URL, value: "http://job-service.gpu-portal.svc.cluster.local:8000"}
+            - {name: AUTH_URL, value: "http://auth-service.gpu-portal.svc.cluster.local:8000"}
+            - {name: SECURITY_URL, value: "http://security-service:8000"}
+            - {name: GRACE_PERIOD_S, value: "2"}
+            - name: SERVICE_TOKEN
+              valueFrom: {secretKeyRef: {name: hpc-secrets, key: SERVICE_TOKEN}}
+          ports: [{containerPort: 8000}]
+          readinessProbe: {httpGet: {path: /health, port: 8000}, periodSeconds: 5}
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 192Mi}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: response-service, namespace: hpc-guard}
+spec: {selector: {app: response-service}, ports: [{port: 8000}]}
